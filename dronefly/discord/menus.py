@@ -552,7 +552,7 @@ class QueryUserModal(discord.ui.Modal):
         try:
             view = self.view
             inat_client = view.inat_client
-            dronefly_config = view.dronefly_ctx.config
+            workspace = view.dronefly_ctx.workspace
 
             discord_user_values = self.discord_user.values
             discord_user_value = None
@@ -578,7 +578,7 @@ class QueryUserModal(discord.ui.Modal):
                     discord_user_value = await commands.MemberConverter().convert(
                         self.view.ctx, discord_user_value
                     )
-                inat_user_id = await dronefly_config.user_id(discord_user_value)
+                inat_user_id = await workspace.user_id(discord_user_value)
                 if inat_user_id:
                     user_for_member = await inat_client.users.from_ids(
                         inat_user_id
@@ -588,7 +588,7 @@ class QueryUserModal(discord.ui.Modal):
                             inat_client, user_for_member
                         )
             if user_text_value:
-                inat_user_id = await dronefly_config.user_id(user_text_value)
+                inat_user_id = await workspace.user_id(user_text_value)
                 if inat_user_id:
                     user_for_text = await inat_client.users.from_ids(
                         inat_user_id
@@ -636,10 +636,10 @@ class HomePlaceButton(discord.ui.Button):
     async def callback(self, interaction: discord.Interaction):
         view = self.view
         inat_client = view.inat_client
-        dronefly_config = view.dronefly_ctx.config
+        workspace = view.dronefly_ctx.workspace
 
         await interaction.response.defer()
-        place_id = await dronefly_config.place_id("home", interaction.user)
+        place_id = await workspace.place_id("home", interaction.user)
         place = None
         if place_id:
             place = await inat_client.places.from_ids(place_id).async_one()
@@ -666,12 +666,12 @@ class QueryPlaceModal(discord.ui.Modal):
         try:
             view = self.view
             inat_client = view.inat_client
-            dronefly_config = view.dronefly_ctx.config
+            workspace = view.dronefly_ctx.workspace
 
             place_text_value = self.place_text.value
 
             if place_text_value:
-                inat_place_id = await dronefly_config.place_id(place_text_value)
+                inat_place_id = await workspace.place_id(place_text_value)
                 if inat_place_id:
                     place_for_text = await inat_client.places.from_ids(
                         inat_place_id
@@ -1221,9 +1221,11 @@ class CountMenu(DiscordBaseMenu, CoreCountMenu):
             "query_place",
             # "taxonomy",
         ]:
-            dronefly_config = self.dronefly_ctx.config
+            workspace = self.dronefly_ctx.workspace
             try:
-                await dronefly_config.user_id(interaction.user)
+                user_id = await workspace.user_id(interaction.user)
+                if not user_id:
+                    raise LookupError("iNat user not known.")
             except LookupError:
                 await interaction.response.send_message(
                     content="Your iNat account is not known here.", ephemeral=True
@@ -1411,9 +1413,11 @@ class TaxonMenu(DiscordBaseMenu, CoreTaxonMenu):
             "query_place",
             # "taxonomy",
         ]:
-            dronefly_config = self.dronefly_ctx.config
+            workspace = self.dronefly_ctx.workspace
             try:
-                await dronefly_config.user_id(interaction.user)
+                user_id = await workspace.user_id(interaction.user)
+                if not user_id:
+                    raise LookupError("iNat user not known.")
             except LookupError:
                 await interaction.response.send_message(
                     content="Your iNat account is not known here.", ephemeral=True
