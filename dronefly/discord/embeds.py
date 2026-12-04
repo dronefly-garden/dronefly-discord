@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import io
 from functools import wraps
 
@@ -80,6 +81,26 @@ def make_embed(**kwargs):
     return discord.Embed(color=EMBED_COLOR, **kwargs)
 
 
+def sorry(apology="I don't understand", title="Sorry"):
+    """Notify user their request could not be satisfied."""
+    return make_embed(title=title, description=apology)
+
+
+async def apologize(ctx, apology="I don't understand"):
+    """Send an apology and remove the message after a while.
+
+    `ctx` only needs `send`, `guild`, and `channel` (a Red context or a
+    `dronefly.discord.commands.InteractionContext`).
+    """
+    if not ctx.guild or ctx.channel.permissions_for(ctx.guild.me).embed_links:
+        msg = await ctx.send(embed=sorry(apology=apology, title="Sorry"))
+    else:
+        msg = await ctx.send(f"Sorry: {apology}")
+    await asyncio.sleep(30)
+    with contextlib.suppress(discord.HTTPException):
+        await msg.delete()
+
+
 def make_taxa_embed(taxon: Taxon, formatter: TaxonFormatter, description: str):
     """Make a taxon embed."""
     embed = make_embed(
@@ -147,7 +168,7 @@ async def make_image_embed(
 ):
     title = formatter.format_title()
 
-    (taxon_photo, description) = get_taxon_photo(taxon, index)
+    taxon_photo, description = get_taxon_photo(taxon, index)
     formatter.image_description = description
     embed = make_embed(url=f"{WWW_BASE_URL}/taxa/{taxon.id}")
     embed.title = title
