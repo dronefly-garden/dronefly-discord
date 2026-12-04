@@ -1,0 +1,264 @@
+"""Tests for Discord event membership reporting helpers."""
+
+# pylint: disable=missing-function-docstring,redefined-outer-name
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import discord
+import pytest
+from pyinaturalist.models import User as INatUser
+
+from dronefly.core.models.project import UserProject
+from dronefly.discord.members import (
+    EventFilterError,
+    EventFilters,
+    MembershipReporter,
+    abbrevs_for_user,
+    collect_menu_reactions,
+    event_info,
+    known_user_ids_by_inat_id,
+    resolve_event_filters,
+)
+
+
+def make_member(member_id, guild, name="member", nick=None, roles=None):
+    member = MagicMock(spec=discord.Member)
+    member.id = member_id
+    member.guild = guild
+    member.name = name
+    member.nick = nick
+    member.roles = roles or []
+    member.mention = f"<@{member_id}>"
+    return member
+
+
+def make_guild(guild_id=1234, roles=None):
+    guild = MagicMock(spec=discord.Guild)
+    guild.id = guild_id
+    guild.roles = roles or []
+    guild.get_member.side_effect = lambda mid: next(
+        (m for m in guild.roles if m.id == mid), None
+    )
+    guild.get_channel.return_value = None
+    return guild
+
+
+def make_project(observed_ids):
+    project = MagicMock(spec=UserProject)
+    project.observed_by_ids.return_value = list(observed_ids)
+    return project
+
+
+@pytest.fixture
+def guild():
+    return make_guild()
+
+
+@pytest.fixture
+def event_projects():
+    return {
+        "ever": {
+            "project_id": 0,
+            "main": True,
+            "teams": "",
+            "role": None,
+            "emoji": None,
+            "message": None,
+        },
+        "2026": {
+            "project_id": 226845,
+            "main": True,
+            "teams": "team-a",
+            "role": 777,
+            "emoji": ":trophy:",
+            "message": "100-200",
+        },
+        "team-a": {
+            "project_id": 226846,
+            "main": False,
+            "teams": "",
+            "role": 778,
+            "emoji": None,
+            "message": None,
+        },
+    }
+
+
+def test_event_info_main_only(guild, event_projects):
+    info = event_info(guild, None, event_projects)
+    assert info.project_id == 0
+    # Note: project_id 0 is falsy, so `ever` is excluded (matches bot behavior).
+    assert info.main_event_project_ids == {226845: "2026"}
+    assert info.event_project_ids == {226845: "2026"}
+
+
+def test_event_info_with_event(guild, event_projects):
+    role = MagicMock()
+    role.id = 778  # team-a project's role id
+    guild.roles = [role]
+    info = event_info(guild, "2026", event_projects)
+    assert info.project_id == 226845
+    assert info.event_project_ids == {226845: "2026", 226846: "team-a"}
+    assert info.team_abbrevs == ["team-a"]
+    assert 778 in [r.id for r in info.team_roles]
+    # team_emojis only collects team project emojis (team-a), not the event's own.
+    assert info.team_emojis == []
+
+
+def test_known_user_ids_by_inat_id(guild):
+    all_users = {
+        "10": {"inat_user_id": 545640, "known_in": [1234]},
+        "11": {"inat_user_id": 545640, "known_in": []},
+        "12": {"inat_user_id": 555472, "known_in": [1234]},
+        "13": {"inat_user_id": None, "known_in": [1234]},
+    }
+    assert known_user_ids_by_inat_id(all_users, 1234) == {
+        545640: ["10"],
+        555472: ["12"],
+    }
+
+
+def test_abbrevs_for_user():
+    projects = {
+        226845: make_project({545640, 555472}),
+        226846: make_project({545640}),
+    }
+    assert abbrevs_for_user(545640, {226845: "2026", 226846: "team-a"}, projects) == [
+        "2026",
+        "team-a",
+    ]
+    assert abbrevs_for_user(99999, {226845: "2026"}, projects) == []
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_collect_menu_reactions(guild):
+    user_a = SimpleNamespace(id=10, bot=False)
+    user_b = SimpleNamespace(id=11, bot=True)
+
+    async def users_a():
+        yield user_a
+        yield user_b
+
+    async def users_b():
+        if False:
+            yield
+
+    reaction_a = MagicMock()
+    reaction_a.emoji = ":trophy:"
+    reaction_a.users = lambda: users_a()
+    reaction_b = MagicMock()
+    reaction_b.emoji = ":other:"
+    reaction_b.users = lambda: users_b()
+    message = MagicMock()
+    message.reactions = [reaction_a, reaction_b]
+    result = await collect_menu_reactions(message, [":trophy:"])
+    assert result == {10: [":trophy:"]}
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_resolve_event_filters_active_role(guild):
+    ctx = SimpleNamespace(guild=guild, clean_prefix=",")
+    guild.roles = [make_member(500, guild, name="active", roles=[])]
+    filters = await resolve_event_filters(
+        ctx,
+        "active",
+        active_role_id=500,
+        inactive_role_id=None,
+        event_projects={},
+    )
+    assert len(filters.roles) == 1
+    assert filters.roles[0].id == 500
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_resolve_event_filters_invalid_abbrev(guild):
+    ctx = SimpleNamespace(guild=guild, clean_prefix=",")
+    with pytest.raises(EventFilterError):
+        await resolve_event_filters(
+            ctx, "nope", active_role_id=None, inactive_role_id=None, event_projects={}
+        )
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_resolve_event_filters_menu_no_emoji(guild, event_projects):
+    # Event project has a menu message but no emoji -> EventFilterError
+    event_projects = dict(event_projects)
+    event_projects["2026"] = {**event_projects["2026"], "emoji": None}
+    ctx = SimpleNamespace(guild=guild, clean_prefix=",")
+    with pytest.raises(EventFilterError):
+        await resolve_event_filters(
+            ctx,
+            "2026",
+            active_role_id=None,
+            inactive_role_id=None,
+            event_projects=event_projects,
+        )
+
+
+def make_reporter(guild, event_projects, filters=None, info=None, projects=None):
+    filters = filters or EventFilters(roles=[], emoji=None, message=None)
+    info = info or event_info(guild, None, event_projects)
+    projects = projects or {}
+    all_users = {}
+    return MembershipReporter(
+        guild=guild,
+        abbrev=None,
+        event_projects=event_projects,
+        filters=filters,
+        info=info,
+        projects=projects,
+        all_users=all_users,
+        get_discord_user=lambda uid: None,
+        fetch_inat_user=None,
+        cached_inat_user_ids=set(),
+    )
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_match_members_all_match(guild, event_projects):
+    member = make_member(10, guild)
+    iuser = INatUser(id=545640, login="tester", name="Test User")
+
+    async def pairs():
+        yield (member, iuser)
+
+    reporter = make_reporter(guild, event_projects)
+    matching, non_matching = await reporter.match_members(pairs())
+    assert matching == [
+        "`10` <@10> is [Test User (tester)]"
+        "(https://www.inaturalist.org/people/tester)\n"
+    ]
+    assert non_matching == []
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_match_members_event_project_discrepancy(guild, event_projects):
+    # Member is a candidate (in the event project) but lacks the filter role,
+    # so the report flags them as non-matching.
+    member = make_member(10, guild)
+    iuser = INatUser(id=545640, login="tester", name="Test User")
+    projects = {226845: make_project({545640})}
+    role = MagicMock()
+    role.id = 777
+    role.mention = "<@&777>"
+    guild.roles = [role]
+
+    async def pairs():
+        yield (member, iuser)
+
+    info = event_info(guild, "2026", event_projects)
+    filters = EventFilters(roles=[role], emoji=None, message=None)
+    reporter = MembershipReporter(
+        guild=guild,
+        abbrev="2026",
+        event_projects=event_projects,
+        filters=filters,
+        info=info,
+        projects=projects,
+        all_users={},
+        get_discord_user=lambda uid: None,
+    )
+    matching, non_matching = await reporter.match_members(pairs())
+    assert matching == []
+    assert "`10` <@10> is [Test User (tester)]" in non_matching[0]
+    assert "2026" in non_matching[0]
