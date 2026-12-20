@@ -527,7 +527,9 @@ class UserButton(discord.ui.Button):
         inat_client = view.inat_client
         await interaction.response.defer()
         user = await (
-            await inat_client.users.from_dronefly_users([interaction.user])
+            await inat_client.users.from_dronefly_users(
+                [interaction.user], ctx=inat_client.ctx
+            )
         ).async_one()
         await self.view.source.toggle_user_count(inat_client, user)
         await self.view.show_page(interaction)
