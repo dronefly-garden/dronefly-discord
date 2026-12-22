@@ -5,7 +5,7 @@ passed in, so this works for a Red `Config` adapter or any other backend.
 """
 
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Any, Optional
 
 import discord
 
@@ -38,8 +38,150 @@ class EventInfo:
     project_id: int = 0
 
 
+def event_projects_from_workspace_bundle(
+    bundle,
+    *,
+    workspace_scope_key: tuple[str, str] | None = ("workspace", "global"),
+) -> dict[str, dict]:
+    """Project schema v5 event scopes into the legacy event_projects shape.
+
+    In schema v5 an event is a scope owned by a workspace (relation
+    ``owns_event``), with:
+
+    - ``kind="event"`` alias rows on the event scope (e.g. ``ever``)
+    - ``inat_project_id``, ``main``, ``emoji`` as scoped settings
+    - ``role`` / ``teams`` as scoped settings (Discord role bindings and
+      team lists, kept lossless from Red)
+
+    This helper projects those records into the `{abbrev: cfg}` dict that
+    the Discord helpers (event_info, resolve_event_filters,
+    MembershipReporter) and the query layer consume, with
+    `cfg["project_id"] == cfg["inat_project_id"]` and `cfg["teams"]` as the
+    comma-joined string those callers historically expect.
+
+    `workspace_scope_key` selects which workspace's events to return; when
+    None, events from every workspace are included (first writer wins per
+    abbreviation).
+    """
+    from dronefly.core.models.workspace import ScopeKey
+
+    owns_event_links = [
+        link
+        for link in bundle.links
+        if link.relation == "owns_event" and link.target_scope_key
+    ]
+    event_scope_keys: list[ScopeKey] = []
+    for link in owns_event_links:
+        if (
+            workspace_scope_key is not None
+            and link.source_scope_key != workspace_scope_key
+        ):
+            continue
+        if link.target_scope_key not in event_scope_keys:
+            event_scope_keys.append(link.target_scope_key)
+
+    # Fallback: any scope in the "event" namespace if no owns_event links
+    if not event_scope_keys:
+        for scope in bundle.scopes:
+            if scope.namespace != "event":
+                continue
+            key: ScopeKey = (scope.namespace, scope.key)
+            if workspace_scope_key is not None and not key[1].startswith(
+                f"{workspace_scope_key[1]}:"
+            ):
+                # Still include if the workspace id matches the event's
+                # server prefix, otherwise skip
+                if ":" in key[1] and key[1].split(":", 1)[0] != workspace_scope_key[1]:
+                    continue
+            event_scope_keys.append(key)
+
+    settings_by_scope: dict[ScopeKey, dict[str, Any]] = {}
+    for setting in bundle.settings:
+        if setting.scope_key is None:
+            continue
+        settings_by_scope.setdefault(setting.scope_key, {})[
+            setting.name
+        ] = setting.value
+
+    aliases_by_scope: dict[ScopeKey, list] = {}
+    for alias in bundle.aliases:
+        if alias.scope_key is None or alias.kind != "event":
+            continue
+        aliases_by_scope.setdefault(alias.scope_key, []).append(alias)
+
+    result: dict[str, dict] = {}
+    for event_key in event_scope_keys:
+        settings = settings_by_scope.get(event_key, {})
+        project_id = settings.get("inat_project_id")
+        if project_id is None:
+            # Fall back to the alias target_id (set from inat_project_id on import)
+            alias_records = aliases_by_scope.get(event_key, [])
+            if alias_records and alias_records[0].target_id is not None:
+                project_id = alias_records[0].target_id
+        teams_value = settings.get("teams")
+        if isinstance(teams_value, (list, tuple)):
+            teams = ",".join(str(t) for t in teams_value)
+        elif teams_value is None:
+            teams = ""
+        else:
+            teams = str(teams_value)
+        cfg: dict[str, Any] = {
+            "project_id": int(project_id) if project_id is not None else 0,
+            "main": bool(settings.get("main", False)),
+            "teams": teams,
+            "role": settings.get("role"),
+            "emoji": settings.get("emoji"),
+            "message": settings.get("message"),
+        }
+        for alias_record in aliases_by_scope.get(event_key, []):
+            result.setdefault(alias_record.alias, cfg)
+    return result
+
+
+def _normalize_event_projects_for_legacy(event_projects: dict) -> dict[str, dict]:
+    """Coerce a possibly schema-v5-shaped event_projects dict to legacy cfg.
+
+    Accepts entries with either `project_id` (legacy) or `inat_project_id`
+    (schema v5), and `teams` as list or comma string.
+    """
+    normalized: dict[str, dict] = {}
+    for abbrev, cfg in (event_projects or {}).items():
+        if not isinstance(cfg, dict):
+            continue
+        project_id = cfg.get("project_id")
+        if project_id is None:
+            project_id = cfg.get("inat_project_id", 0)
+        try:
+            project_id_int = int(project_id) if project_id is not None else 0
+        except (TypeError, ValueError):
+            project_id_int = 0
+        teams_value = cfg.get("teams")
+        if isinstance(teams_value, (list, tuple)):
+            teams = ",".join(str(t) for t in teams_value)
+        elif teams_value is None:
+            teams = ""
+        else:
+            teams = str(teams_value)
+        normalized[abbrev] = {
+            "project_id": project_id_int,
+            "main": bool(cfg.get("main", False)),
+            "teams": teams,
+            "role": cfg.get("role"),
+            "emoji": cfg.get("emoji"),
+            "message": cfg.get("message"),
+        }
+    return normalized
+
+
 def event_info(guild, abbrev, event_projects: dict) -> EventInfo:
-    """Resolve team roles/emojis and project id mappings for an event."""
+    """Resolve team roles/emojis and project id mappings for an event.
+
+    `event_projects` may be in either the legacy `{abbrev: {project_id,
+    main, teams( str), role, emoji, message}}` shape or the schema v5
+    `{abbrev: {inat_project_id, main, teams(list|str), role, emoji, message}}`
+    shape; both are normalized internally.
+    """
+    event_projects = _normalize_event_projects_for_legacy(event_projects)
     info = EventInfo()
     info.main_event_project_ids = {
         int(event_projects[prj_abbrev]["project_id"]): prj_abbrev
@@ -122,7 +264,10 @@ async def resolve_event_filters(
     """Resolve roles/emoji/menu message used to filter an event user list.
 
     Role ids are supplied by the caller (e.g. from a Red guild config).
+    `event_projects` may be in the legacy or schema v5 shape; it is
+    normalized internally.
     """
+    event_projects = _normalize_event_projects_for_legacy(event_projects)
     filter_roles = []
     filter_role_ids = None
     filter_message = None
@@ -205,7 +350,7 @@ class MembershipReporter:
     ):
         self.guild = guild
         self.abbrev = abbrev
-        self.event_projects = event_projects
+        self.event_projects = _normalize_event_projects_for_legacy(event_projects)
         self.filters = filters
         self.info = info
         self.projects = projects

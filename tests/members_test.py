@@ -16,6 +16,7 @@ from dronefly.discord.members import (
     abbrevs_for_user,
     collect_menu_reactions,
     event_info,
+    event_projects_from_workspace_bundle,
     known_user_ids_by_inat_id,
     resolve_event_filters,
 )
@@ -103,6 +104,104 @@ def test_event_info_with_event(guild, event_projects):
     assert 778 in [r.id for r in info.team_roles]
     # team_emojis only collects team project emojis (team-a), not the event's own.
     assert info.team_emojis == []
+
+
+def test_event_info_accepts_schema_v5_shape(guild):
+    """Schema v5 entries use inat_project_id and teams as a list."""
+    role = MagicMock()
+    role.id = 778
+    guild.roles = [role]
+    v5_projects = {
+        "ever": {
+            "inat_project_id": 29487,
+            "main": True,
+            "teams": [],
+            "role": None,
+            "emoji": "🦆",
+        },
+        "2026": {
+            "inat_project_id": 226845,
+            "main": True,
+            "teams": ["team-a"],
+            "role": 777,
+            "emoji": ":trophy:",
+        },
+        "team-a": {
+            "inat_project_id": 226846,
+            "main": False,
+            "teams": [],
+            "role": 778,
+            "emoji": None,
+        },
+    }
+    info = event_info(guild, "2026", v5_projects)
+    assert info.project_id == 226845
+    assert info.event_project_ids == {226845: "2026", 226846: "team-a"}
+    assert info.main_event_project_ids == {29487: "ever", 226845: "2026"}
+    assert info.team_abbrevs == ["team-a"]
+
+
+def test_event_projects_from_workspace_bundle(guild, tmp_path):
+    """Project a WorkspaceBundle (schema v5) into the legacy dict shape."""
+    from dronefly.core.models.workspace import (
+        ScopeLinkRecord,
+        ScopeRecord,
+        ScopedAliasRecord,
+        ScopedSettingRecord,
+        ScopeKey,
+    )
+    from dronefly.core.workspace.db import server_event_scope_key
+
+    ws_key: ScopeKey = ("workspace", "1234")
+    ev1_key = server_event_scope_key("1234", "1")  # ("event", "1234:1")
+    ev2_key = server_event_scope_key("1234", "2")
+
+    class FakeBundle:
+        scopes = [
+            ScopeRecord(namespace="workspace", key="1234"),
+            ScopeRecord(namespace="event", key="1234:1"),
+            ScopeRecord(namespace="event", key="1234:2"),
+        ]
+        links = [
+            ScopeLinkRecord(
+                source_scope_key=ws_key, target_scope_key=ev1_key, relation="owns_event"
+            ),
+            ScopeLinkRecord(
+                source_scope_key=ws_key, target_scope_key=ev2_key, relation="owns_event"
+            ),
+        ]
+        settings = [
+            ScopedSettingRecord(scope_key=ev1_key, name="inat_project_id", value=29487),
+            ScopedSettingRecord(scope_key=ev1_key, name="main", value=True),
+            ScopedSettingRecord(scope_key=ev1_key, name="emoji", value="🦆"),
+            ScopedSettingRecord(
+                scope_key=ev2_key, name="inat_project_id", value=226845
+            ),
+            ScopedSettingRecord(scope_key=ev2_key, name="main", value=True),
+            ScopedSettingRecord(scope_key=ev2_key, name="teams", value=["team-a"]),
+            ScopedSettingRecord(scope_key=ev2_key, name="role", value=777),
+        ]
+        aliases = [
+            ScopedAliasRecord(
+                scope_key=ev1_key, kind="event", alias="ever", target_id=29487
+            ),
+            ScopedAliasRecord(
+                scope_key=ev2_key, kind="event", alias="2026", target_id=226845
+            ),
+        ]
+
+    bundle = FakeBundle()
+    result = event_projects_from_workspace_bundle(bundle, workspace_scope_key=ws_key)
+    assert result["ever"]["project_id"] == 29487
+    assert result["ever"]["main"] is True
+    assert result["ever"]["emoji"] == "🦆"
+    assert result["2026"]["project_id"] == 226845
+    assert result["2026"]["teams"] == "team-a"
+    assert result["2026"]["role"] == 777
+
+    info = event_info(guild, "2026", result)
+    assert info.project_id == 226845
+    assert info.main_event_project_ids == {29487: "ever", 226845: "2026"}
 
 
 def test_known_user_ids_by_inat_id(guild):
