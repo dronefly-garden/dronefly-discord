@@ -330,7 +330,7 @@ wheels = [
 
 [[package]]
 name = "dronefly-core"
-version = "0.5.4.dev6"
+version = "0.5.4.dev7"
 source = { editable = "../dronefly-core" }
 dependencies = [
     { name = "dateparser" },
@@ -369,7 +369,7 @@ dev = [
 
 [[package]]
 name = "dronefly-discord"
-version = "0.2.4.dev6"
+version = "0.2.4.dev7"
 source = { editable = "." }
 dependencies = [
     { name = "discord-py" },
