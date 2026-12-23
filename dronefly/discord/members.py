@@ -311,7 +311,7 @@ async def resolve_event_filters(
             filter_emoji = project.get("emoji")
             if not filter_emoji:
                 raise EventFilterError(
-                    f"Project {abbrev} has a menu message but no emoji."
+                    f"Project {abbrev} has a menu message but no emoji."  # nosec B608
                     f" To update it, use: `{clean_prefix}inat set event`"
                 )
             try:
@@ -320,7 +320,7 @@ async def resolve_event_filters(
                 filter_message = await channel.fetch_message(int(message_id))
             except (discord.NotFound, discord.Forbidden, discord.HTTPException):
                 raise EventFilterError(
-                    f"Project {abbrev} menu message can't be fetched."
+                    f"Project {abbrev} menu message can't be fetched."  # nosec B608
                     f" To update it, use: `{clean_prefix}inat set event`"
                 ) from None
 
