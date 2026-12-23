@@ -3,12 +3,15 @@ name = "dronefly-discord"
 version = "0.2.4.dev8"
 description = "Dronefly Discord library"
 authors = [{ name = "Ben Armstrong", email = "synrg@debian.org" }]
-requires-python = ">=3.11.5,<3.12"
+requires-python = ">=3.11.5,<3.15"
 readme = "README.md"
 license = "AGPL-3.0-or-later"
 classifiers = [
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
 ]
 dependencies = [
     "inflect>=5.3.0,<6",
