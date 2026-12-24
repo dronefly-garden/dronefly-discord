@@ -347,7 +347,13 @@ class MembershipReporter:
         get_discord_user,
         fetch_inat_user=None,
         cached_inat_user_ids: Optional[set] = None,
+        members_intent: bool = True,
     ):
+        # Without the Guild Members intent the member cache is empty, so a user
+        # who is absent from it may be in the server or may have left: we cannot
+        # tell. Then the report must not claim they left (:wave:), only show the
+        # id and iNat user it does know.
+        self.members_intent = members_intent
         self.guild = guild
         self.abbrev = abbrev
         self.event_projects = _normalize_event_projects_for_legacy(event_projects)
@@ -397,7 +403,10 @@ class MembershipReporter:
                 user_is = f"`{dmember.id}` {dmember.mention} is "
             else:
                 discord_user_id = dmember
-                user_is = f":wave: `{dmember}` is "
+                # :wave: says the user has left the server; only say it when the
+                # member cache is authoritative (see __init__).
+                wave = ":wave: " if self.members_intent else ""
+                user_is = f"{wave}`{dmember}` is "
         else:
             user_is = ":ghost: *unknown user* is "
         if isinstance(iuser, User):

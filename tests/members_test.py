@@ -361,3 +361,50 @@ async def test_match_members_event_project_discrepancy(guild, event_projects):
     assert matching == []
     assert "`10` <@10> is [Test User (tester)]" in non_matching[0]
     assert "2026" in non_matching[0]
+
+
+def _non_cached_line(reporter_kwargs, guild, event_projects):
+    iuser = INatUser(id=545640, login="tester", name="Test User")
+
+    async def pairs():
+        # What the cog yields for a known user the bot's member cache lacks.
+        yield (10, iuser)
+
+    reporter = make_reporter(guild, event_projects)
+    for name, value in reporter_kwargs.items():
+        setattr(reporter, name, value)
+    return reporter, pairs
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_uncached_user_is_flagged_as_left_when_cache_is_authoritative(
+    guild, event_projects
+):
+    reporter, pairs = _non_cached_line({}, guild, event_projects)
+    matching, non_matching = await reporter.match_members(pairs())
+    assert matching == []
+    assert non_matching == [
+        ":wave: `10` is [Test User (tester)](https://www.inaturalist.org/people/tester)\n"
+    ]
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_uncached_user_is_not_flagged_as_left_without_members_intent(
+    guild, event_projects
+):
+    """Without the intent we cannot tell "left" from "not cached": say nothing.
+
+    The id and the iNat user are still reported, so the review loses only the
+    membership claim.
+    """
+    reporter, pairs = _non_cached_line({"members_intent": False}, guild, event_projects)
+    matching, non_matching = await reporter.match_members(pairs())
+    assert matching == []
+    assert non_matching == [
+        "`10` is [Test User (tester)](https://www.inaturalist.org/people/tester)\n"
+    ]
+    assert ":wave:" not in non_matching[0]
+
+
+def test_members_intent_defaults_to_authoritative_cache(guild, event_projects):
+    assert make_reporter(guild, event_projects).members_intent is True
