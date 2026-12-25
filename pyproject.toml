@@ -25,6 +25,7 @@ target-version = ['py311']
 
 [tool.flake8]
 max-line-length = 100
+extend-ignore = "E203"
 
 [dependency-groups]
 dev = [
