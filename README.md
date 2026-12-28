@@ -1,5 +1,8 @@
 # Dronefly Discord
 
+Part of the [Dronefly Project](https://github.com/dronefly-garden), developed and
+maintained by the Dronefly Project team.
+
 This library will support writing Discord cogs based on
 [dronefly-core](https://github.com/dronefly-garden/dronefly-core). It is
 derived from the Discord-specific code extracted from the original
