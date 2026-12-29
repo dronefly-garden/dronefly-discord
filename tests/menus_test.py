@@ -9,6 +9,7 @@ import discord
 import pytest
 
 from dronefly.core.models import Workspace
+from dronefly.discord import menus as dronefly_menus
 from dronefly.discord.menus import (
     COMMUNITY_MENU_TIMEOUT,
     DATA_MENU_TIMEOUT,
@@ -167,3 +168,76 @@ async def test_timeout_clears_view_components():
     await menu.on_timeout()
     menu.message.edit.assert_awaited_once_with(view=None)
     assert menu.is_finished()
+
+
+def test_menu_items_have_stable_custom_ids():
+    button_ids = {
+        "StopButton": "stop",
+        "ForwardButton": "forward",
+        "ImageForwardButton": "image_forward",
+        "BackButton": "back",
+        "ImageBackButton": "image_back",
+        "LastItemButton": "last_item",
+        "FirstItemButton": "first_item",
+        "PerRankButton": "per_rank",
+        "LeafButton": "leaf",
+        "DirectButton": "direct",
+        "CommonButton": "common",
+        "ShowObservationButton": "show_observation",
+        "ShowTaxonButton": "show_taxon",
+        "UserButton": "user",
+        "QueryUserButton": "query_user",
+        "HomePlaceButton": "home_place",
+        "QueryPlaceButton": "query_place",
+        "TaxonomyButton": "taxonomy",
+    }
+    for class_name, custom_id in button_ids.items():
+        item_cls = getattr(dronefly_menus, class_name)
+        item = item_cls(discord.ButtonStyle.grey, None)
+        assert item.custom_id == custom_id
+
+    view = SimpleNamespace(
+        selected=0,
+        ctx=SimpleNamespace(selected=0),
+        source=SimpleNamespace(
+            query_response=SimpleNamespace(user=None),
+            formatter=SimpleNamespace(image_number=None),
+        ),
+    )
+    assert (
+        dronefly_menus.SelectObservation(view, page=[]).custom_id
+        == "select_observation"
+    )
+    assert (
+        dronefly_menus.SelectTaxonListTaxon(view, page=[]).custom_id == "select_taxon"
+    )
+    assert (
+        dronefly_menus.TaxonImageSelect(max_image_number=2).custom_id
+        == "taxon_image_select"
+    )
+
+
+def test_restored_menus_are_persistent_with_timeout():
+    hooks = SimpleNamespace(save=AsyncMock(), delete=AsyncMock())
+    menu = DiscordBaseMenu(session_hooks=hooks)
+    assert menu.is_persistent() is True
+    assert menu.timeout == 60
+    assert DiscordBaseMenu().is_persistent() is False
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_session_hooks_receive_save_and_delete():
+    hooks = SimpleNamespace(save=AsyncMock(), delete=AsyncMock())
+    menu = DiscordBaseMenu(session_hooks=hooks)
+
+    await menu._save_session()
+    hooks.save.assert_awaited_once_with(menu)
+
+    await menu.cleanup()
+    hooks.delete.assert_awaited_once_with(menu)
+
+    hooks.delete.reset_mock()
+    menu.message = MagicMock()
+    menu.message.edit = AsyncMock()
+    await menu.on_timeout()
+    hooks.delete.assert_awaited_once_with(menu)

@@ -97,7 +97,7 @@ class StopButton(discord.ui.Button):
         style: discord.ButtonStyle,
         row: Optional[int],
     ):
-        super().__init__(style=style, row=row)
+        super().__init__(style=style, row=row, custom_id="stop")
         self.style = style
         self.emoji = "\N{CROSS MARK}"
 
@@ -117,7 +117,7 @@ class ForwardButton(discord.ui.Button):
         style: discord.ButtonStyle,
         row: Optional[int],
     ):
-        super().__init__(style=style, row=row)
+        super().__init__(style=style, row=row, custom_id="forward")
         self.style = style
         self.emoji = "\N{BLACK RIGHT-POINTING TRIANGLE}\N{VARIATION SELECTOR-16}"
 
@@ -131,7 +131,7 @@ class ImageForwardButton(discord.ui.Button):
         style: discord.ButtonStyle,
         row: Optional[int],
     ):
-        super().__init__(style=style, row=row)
+        super().__init__(style=style, row=row, custom_id="image_forward")
         self.style = style
         self.emoji = "\N{BLACK RIGHT-POINTING TRIANGLE}\N{VARIATION SELECTOR-16}"
 
@@ -151,7 +151,7 @@ class BackButton(discord.ui.Button):
         style: discord.ButtonStyle,
         row: Optional[int],
     ):
-        super().__init__(style=style, row=row)
+        super().__init__(style=style, row=row, custom_id="back")
         self.style = style
         self.emoji = "\N{BLACK LEFT-POINTING TRIANGLE}\N{VARIATION SELECTOR-16}"
 
@@ -165,7 +165,7 @@ class ImageBackButton(discord.ui.Button):
         style: discord.ButtonStyle,
         row: Optional[int],
     ):
-        super().__init__(style=style, row=row)
+        super().__init__(style=style, row=row, custom_id="image_back")
         self.style = style
         self.emoji = "\N{BLACK LEFT-POINTING TRIANGLE}\N{VARIATION SELECTOR-16}"
 
@@ -185,7 +185,7 @@ class LastItemButton(discord.ui.Button):
         style: discord.ButtonStyle,
         row: Optional[int],
     ):
-        super().__init__(style=style, row=row)
+        super().__init__(style=style, row=row, custom_id="last_item")
         self.style = style
         self.emoji = "\N{BLACK RIGHT-POINTING DOUBLE TRIANGLE WITH VERTICAL BAR}\N{VARIATION SELECTOR-16}"  # noqa: E501
 
@@ -199,7 +199,7 @@ class FirstItemButton(discord.ui.Button):
         style: discord.ButtonStyle,
         row: Optional[int],
     ):
-        super().__init__(style=style, row=row)
+        super().__init__(style=style, row=row, custom_id="first_item")
         self.style = style
         self.emoji = "\N{BLACK LEFT-POINTING DOUBLE TRIANGLE WITH VERTICAL BAR}\N{VARIATION SELECTOR-16}"  # noqa: E501
 
@@ -213,7 +213,7 @@ class PerRankButton(discord.ui.Button):
         style: discord.ButtonStyle,
         row: Optional[int],
     ):
-        super().__init__(style=style, row=row)
+        super().__init__(style=style, row=row, custom_id="per_rank")
         self.style = style
         self.emoji = "\N{UP DOWN ARROW}"
 
@@ -241,7 +241,7 @@ class LeafButton(discord.ui.Button):
         style: discord.ButtonStyle,
         row: Optional[int],
     ):
-        super().__init__(style=style, row=row)
+        super().__init__(style=style, row=row, custom_id="leaf")
         self.style = style
         self.emoji = "\N{LEAF FLUTTERING IN WIND}"
 
@@ -263,7 +263,7 @@ class DirectButton(discord.ui.Button):
         style: discord.ButtonStyle,
         row: Optional[int],
     ):
-        super().__init__(style=style, row=row)
+        super().__init__(style=style, row=row, custom_id="direct")
         self.style = style
         self.emoji = "\N{REGIONAL INDICATOR SYMBOL LETTER D}"
 
@@ -279,7 +279,7 @@ class CommonButton(discord.ui.Button):
         style: discord.ButtonStyle,
         row: Optional[int],
     ):
-        super().__init__(style=style, row=row)
+        super().__init__(style=style, row=row, custom_id="common")
         self.style = style
         self.emoji = "\N{REGIONAL INDICATOR SYMBOL LETTER C}"
 
@@ -295,7 +295,7 @@ class ShowObservationButton(discord.ui.Button):
         style: discord.ButtonStyle,
         row: Optional[int],
     ):
-        super().__init__(style=style, row=row)
+        super().__init__(style=style, row=row, custom_id="show_observation")
         self.style = style
         self.emoji = "\N{WHITE HEAVY CHECK MARK}"
 
@@ -315,7 +315,7 @@ class ShowTaxonButton(discord.ui.Button):
         style: discord.ButtonStyle,
         row: Optional[int],
     ):
-        super().__init__(style=style, row=row)
+        super().__init__(style=style, row=row, custom_id="show_taxon")
         self.style = style
         self.emoji = "\N{WHITE HEAVY CHECK MARK}"
 
@@ -356,7 +356,11 @@ class SelectObservation(discord.ui.Select):
         self.observations = page
         options = self._make_options(view, page)
         super().__init__(
-            min_values=1, max_values=1, placeholder=placeholder, options=options
+            min_values=1,
+            max_values=1,
+            placeholder=placeholder,
+            options=options,
+            custom_id="select_observation",
         )
 
     async def callback(self, interaction: discord.Interaction):
@@ -419,7 +423,11 @@ class SelectTaxonListTaxon(discord.ui.Select):
         self.taxa = page
         options = self._make_options(selected)
         super().__init__(
-            min_values=1, max_values=1, placeholder=placeholder, options=options
+            min_values=1,
+            max_values=1,
+            placeholder=placeholder,
+            options=options,
+            custom_id="select_taxon",
         )
 
     async def callback(self, interaction: discord.Interaction):
@@ -470,6 +478,7 @@ class TaxonImageSelect(discord.ui.Select):
             max_values=1,
             placeholder=placeholder,
             options=options,
+            custom_id="taxon_image_select",
             **kwargs,
         )
 
@@ -506,14 +515,41 @@ class TaxonImageSelect(discord.ui.Select):
 class DiscordBaseMenu(discord.ui.View):
     def __init__(
         self,
-        timeout: int = 60,
+        timeout: float = 60,
+        session_hooks: Any = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(timeout=timeout)
         self.message = None
+        self.session_hooks = session_hooks
+
+    def is_persistent(self) -> bool:
+        """Allow ``bot.add_view`` to re-register menus with session hooks.
+
+        Posted community menus are restored from persisted state with their
+        remaining inactivity timeout, and every item has an explicit
+        ``custom_id``. Timeouts still apply; the view is not persistent across
+        a restart by itself, it is rebuilt from its session row.
+        """
+        return getattr(self, "session_hooks", None) is not None
+
+    async def _save_session(self) -> None:
+        hooks = getattr(self, "session_hooks", None)
+        if hooks is not None:
+            await hooks.save(self)
+
+    async def _delete_session(self) -> None:
+        hooks = getattr(self, "session_hooks", None)
+        if hooks is not None:
+            await hooks.delete(self)
+
+    async def cleanup(self) -> None:
+        """Called when the menu is dismissed (e.g. via its Stop button)."""
+        await self._delete_session()
 
     async def on_timeout(self):
         self.stop()
+        await self._delete_session()
 
         if self.message is None:
             return
@@ -591,6 +627,7 @@ class DiscordBaseMenu(discord.ui.View):
             ephemeral=True,
         )
         self.stop()
+        await self._delete_session()
         message = getattr(interaction, "message", None)
         edit = getattr(message, "edit", None)
         if edit is not None:
@@ -1233,7 +1270,7 @@ class CountMenu(DiscordBaseMenu, CoreCountMenu):
         inat_client: iNatClient,
         source: CountSource,
         for_place: bool = None,
-        timeout: Optional[int] = COMMUNITY_MENU_TIMEOUT,
+        timeout: Optional[float] = COMMUNITY_MENU_TIMEOUT,
         **kwargs: Any,
     ) -> None:
         self.cog = cog
@@ -1249,10 +1286,7 @@ class CountMenu(DiscordBaseMenu, CoreCountMenu):
             self.query_user_button = QueryUserButton(discord.ButtonStyle.grey, 0)
         super().__init__(timeout=timeout, **kwargs)
 
-    async def start(self, ctx: commands.Context):
-        self.ctx = ctx
-        self.author = ctx.author
-        # await self.source._prepare_once()
+    def _add_buttons(self):
         # Place or user social buttons
         if self.for_place:
             self.add_item(self.home_place_button)
@@ -1263,7 +1297,14 @@ class CountMenu(DiscordBaseMenu, CoreCountMenu):
         # Owner-only button to cancel the menu
         self.stop_button = StopButton(discord.ButtonStyle.grey, 0)
         self.add_item(self.stop_button)
-        return await self.send_initial_message(ctx)
+
+    async def start(self, ctx: commands.Context):
+        self.ctx = ctx
+        self.author = ctx.author
+        self._add_buttons()
+        message = await self.send_initial_message(ctx)
+        await self._save_session()
+        return message
 
     async def _get_kwargs_from_page(self):
         value = await discord.utils.maybe_coroutine(self.source.format_page)
@@ -1297,11 +1338,13 @@ class CountMenu(DiscordBaseMenu, CoreCountMenu):
                 view=self,
                 **kwargs,
             )
+            await self._save_session()
             return
         if interaction.response.is_done():
             await interaction.edit_original_response(**kwargs, view=self)
         else:
             await interaction.response.edit_message(**kwargs, view=self)
+        await self._save_session()
 
     async def interaction_check(self, interaction: discord.Interaction):
         """Allow owner and known iNat user interactions."""
@@ -1386,7 +1429,7 @@ class TaxonMenu(DiscordBaseMenu, CoreTaxonMenu):
         for_place: bool = False,
         image_number: int = None,
         related_embed: discord.Embed = None,
-        timeout: Optional[int] = COMMUNITY_MENU_TIMEOUT,
+        timeout: Optional[float] = COMMUNITY_MENU_TIMEOUT,
         **kwargs: Any,
     ) -> None:
         super().__init__(timeout=timeout, **kwargs)
@@ -1434,7 +1477,9 @@ class TaxonMenu(DiscordBaseMenu, CoreTaxonMenu):
         self.ctx = ctx
         self.bot = self.cog.bot
         self.author = ctx.author
-        return await self.send_initial_message(ctx)
+        message = await self.send_initial_message(ctx)
+        await self._save_session()
+        return message
 
     async def _get_kwargs_from_page(self):
         if (
@@ -1489,6 +1534,7 @@ class TaxonMenu(DiscordBaseMenu, CoreTaxonMenu):
                 await interaction.edit_original_response(
                     attachments=[file], view=self, **kwargs
                 )
+            await self._save_session()
             return
 
         if not interaction.response.is_done():
@@ -1497,6 +1543,7 @@ class TaxonMenu(DiscordBaseMenu, CoreTaxonMenu):
         else:
             await interaction.edit_original_response(**kwargs, view=self)
             self.message = await interaction.original_response()
+        await self._save_session()
 
     async def interaction_check(self, interaction: discord.Interaction):
         """Allow owner and known iNat user interactions."""
