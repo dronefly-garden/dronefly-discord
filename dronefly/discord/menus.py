@@ -523,8 +523,18 @@ class DiscordBaseMenu(discord.ui.View):
         except (discord.HTTPException, discord.NotFound):
             pass
 
+    def _live_cog(self):
+        """Return the currently loaded cog with this menu's cog name, if any."""
+        cog = getattr(self, "cog", None)
+        bot = getattr(cog, "bot", None)
+        get_cog = getattr(bot, "get_cog", None)
+        name = getattr(cog, "qualified_name", None)
+        if not name or get_cog is None:
+            return None
+        return get_cog(name)
+
     def _is_stale(self) -> bool:
-        """Whether the cog that created this menu has since been unloaded.
+        """Whether the cog that created this menu is no longer the live cog.
 
         A reload closes the cog's workspace store, but discord.py keeps
         dispatching interactions on the old view until it is stopped or times
@@ -532,11 +542,47 @@ class DiscordBaseMenu(discord.ui.View):
         """
         cog = getattr(self, "cog", None)
         bot = getattr(cog, "bot", None)
-        get_cog = getattr(bot, "get_cog", None)
-        name = getattr(cog, "qualified_name", None)
-        if not name or get_cog is None:
+        if getattr(bot, "get_cog", None) is None:
             return False
-        return get_cog(name) is not cog
+        if not getattr(cog, "qualified_name", None):
+            return False
+        return self._live_cog() is not cog
+
+    def _revive_after_reload(self) -> bool:
+        """Reattach a posted menu to a reloaded cog so its buttons keep working.
+
+        A cog reload closes the old workspace store but leaves the posted view
+        registered (until its timeout) with its source/formatter state intact.
+        Repointing the captured workspace and cog at the live cog's store is
+        enough to revive it. Returns False when there is no usable live cog.
+        """
+        cog = getattr(self, "cog", None)
+        live = self._live_cog()
+        if live is None or live is cog:
+            return False
+        if getattr(live, "_workspace_init_error", None) is not None:
+            return False
+        live_workspace = getattr(
+            getattr(live, "workspace", None), "layered_workspace", None
+        )
+        if live_workspace is None:
+            return False
+        inat_client = getattr(self, "inat_client", None)
+        dronefly_ctx = getattr(inat_client, "ctx", None)
+        workspace = getattr(dronefly_ctx, "workspace", None)
+        if workspace is None:
+            return False
+        try:
+            workspace.layered_workspace = live_workspace
+            if hasattr(workspace, "cog"):
+                workspace.cog = live
+        except AttributeError:
+            return False
+        self.cog = live
+        self.bot = getattr(live, "bot", None)
+        if inat_client is not None and hasattr(inat_client, "cog"):
+            inat_client.cog = live
+        return True
 
     async def _seal_stale(self, interaction: discord.Interaction) -> bool:
         """Explain that a stale menu is inactive, then clear its components."""
@@ -1259,7 +1305,7 @@ class CountMenu(DiscordBaseMenu, CoreCountMenu):
 
     async def interaction_check(self, interaction: discord.Interaction):
         """Allow owner and known iNat user interactions."""
-        if self._is_stale():
+        if self._is_stale() and not self._revive_after_reload():
             return await self._seal_stale(interaction)
         # Only some buttons can be pressed by known users:
         if interaction.data.get("custom_id") in [
@@ -1454,7 +1500,7 @@ class TaxonMenu(DiscordBaseMenu, CoreTaxonMenu):
 
     async def interaction_check(self, interaction: discord.Interaction):
         """Allow owner and known iNat user interactions."""
-        if self._is_stale():
+        if self._is_stale() and not self._revive_after_reload():
             return await self._seal_stale(interaction)
         # Only some buttons can be pressed by known users:
         if interaction.data.get("custom_id") in [

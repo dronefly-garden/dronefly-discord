@@ -91,6 +91,7 @@ async def test_other_buttons_require_owner(menu_cls):
 @pytest.mark.asyncio(loop_scope="session")
 @pytest.mark.parametrize("menu_cls", [CountMenu, TaxonMenu])
 async def test_stale_menu_refuses_and_seals(menu_cls):
+    # A reloaded cog without a usable workspace cannot revive the menu.
     workspace = Workspace(users={"1": {"inat_user_id": 545640, "is_member": True}})
     old_cog = SimpleNamespace(
         qualified_name="INatCog",
@@ -118,6 +119,41 @@ async def test_live_menu_still_allows_known_user(menu_cls):
     interaction = make_interaction(1)
 
     assert await menu.interaction_check(interaction) is True
+    interaction.response.send_message.assert_not_awaited()
+
+
+@pytest.mark.asyncio(loop_scope="session")
+@pytest.mark.parametrize("menu_cls", [CountMenu, TaxonMenu])
+async def test_stale_menu_revives_after_cog_reload(menu_cls):
+    class FakeWorkspace:
+        def __init__(self):
+            self.layered_workspace = object()
+            self.cog = None
+
+        async def user_id(self, user):
+            return 545640
+
+    workspace = FakeWorkspace()
+    old_store = workspace.layered_workspace
+    new_store = object()
+    bot = SimpleNamespace()
+    live_cog = SimpleNamespace(
+        qualified_name="INatCog",
+        bot=bot,
+        _workspace_init_error=None,
+        workspace=SimpleNamespace(layered_workspace=new_store),
+    )
+    old_cog = SimpleNamespace(qualified_name="INatCog", bot=bot)
+    bot.get_cog = lambda name: live_cog
+    menu = make_menu(menu_cls, workspace, cog=old_cog)
+    interaction = make_interaction(1)
+
+    assert await menu.interaction_check(interaction) is True
+    assert menu.cog is live_cog
+    assert menu.bot is bot
+    assert workspace.cog is live_cog
+    assert workspace.layered_workspace is new_store
+    assert workspace.layered_workspace is not old_store
     interaction.response.send_message.assert_not_awaited()
 
 
