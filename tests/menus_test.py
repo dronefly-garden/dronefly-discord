@@ -1,22 +1,48 @@
 """Tests for Discord menu workspace integration."""
 
 # pylint: disable=missing-function-docstring
+import inspect
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import discord
 import pytest
 
 from dronefly.core.models import Workspace
-from dronefly.discord.menus import CountMenu, TaxonMenu
+from dronefly.discord.menus import (
+    COMMUNITY_MENU_TIMEOUT,
+    DATA_MENU_TIMEOUT,
+    CountMenu,
+    DiscordBaseMenu,
+    ObservationSearchMenu,
+    TaxonListMenu,
+    TaxonMenu,
+)
 
 
-def make_menu(menu_cls, workspace, author_id=None):
+def make_menu(menu_cls, workspace, author_id=None, cog=None):
     menu = object.__new__(menu_cls)
+    discord.ui.View.__init__(menu, timeout=COMMUNITY_MENU_TIMEOUT)
     menu.inat_client = SimpleNamespace(
         ctx=SimpleNamespace(workspace=workspace, author=None)
     )
     menu.author = SimpleNamespace(id=author_id) if author_id else None
+    menu.cog = cog
     return menu
+
+
+def test_menu_timeout_tiers():
+    for menu_cls in (CountMenu, TaxonMenu):
+        assert (
+            inspect.signature(menu_cls.__init__).parameters["timeout"].default
+            == COMMUNITY_MENU_TIMEOUT
+        )
+    for menu_cls in (ObservationSearchMenu, TaxonListMenu):
+        assert (
+            inspect.signature(menu_cls.__init__).parameters["timeout"].default
+            == DATA_MENU_TIMEOUT
+        )
+    assert DiscordBaseMenu().timeout == 60
 
 
 def make_interaction(user_id, custom_id="user", owner_ids=()):
@@ -60,3 +86,48 @@ async def test_other_buttons_require_owner(menu_cls):
 
     owner = make_interaction(7, custom_id="stop")
     assert await menu.interaction_check(owner) is True
+
+
+@pytest.mark.asyncio(loop_scope="session")
+@pytest.mark.parametrize("menu_cls", [CountMenu, TaxonMenu])
+async def test_stale_menu_refuses_and_seals(menu_cls):
+    workspace = Workspace(users={"1": {"inat_user_id": 545640, "is_member": True}})
+    old_cog = SimpleNamespace(
+        qualified_name="INatCog",
+        bot=SimpleNamespace(get_cog=lambda name: SimpleNamespace(qualified_name=name)),
+    )
+    menu = make_menu(menu_cls, workspace, cog=old_cog)
+    interaction = make_interaction(1)
+    interaction.message = MagicMock()
+    interaction.message.edit = AsyncMock()
+
+    assert await menu.interaction_check(interaction) is False
+    kwargs = interaction.response.send_message.await_args.kwargs
+    assert kwargs.get("ephemeral") is True
+    interaction.message.edit.assert_awaited_once_with(view=None)
+    assert menu.is_finished()
+
+
+@pytest.mark.asyncio(loop_scope="session")
+@pytest.mark.parametrize("menu_cls", [CountMenu, TaxonMenu])
+async def test_live_menu_still_allows_known_user(menu_cls):
+    workspace = Workspace(users={"1": {"inat_user_id": 545640, "is_member": True}})
+    live_cog = SimpleNamespace(qualified_name="INatCog")
+    live_cog.bot = SimpleNamespace(get_cog=lambda name: live_cog)
+    menu = make_menu(menu_cls, workspace, cog=live_cog)
+    interaction = make_interaction(1)
+
+    assert await menu.interaction_check(interaction) is True
+    interaction.response.send_message.assert_not_awaited()
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_timeout_clears_view_components():
+    menu = object.__new__(CountMenu)
+    discord.ui.View.__init__(menu, timeout=COMMUNITY_MENU_TIMEOUT)
+    menu.message = MagicMock()
+    menu.message.edit = AsyncMock()
+
+    await menu.on_timeout()
+    menu.message.edit.assert_awaited_once_with(view=None)
+    assert menu.is_finished()

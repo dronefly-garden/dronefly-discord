@@ -1,3 +1,4 @@
+import contextlib
 from copy import copy
 import logging
 from math import floor
@@ -30,6 +31,17 @@ from .commands import InteractionContext
 from .constants import PROTECT_WHITESPACE
 
 logger = logging.getLogger(__name__)
+
+# Menu timeouts, in seconds of inactivity after the last accepted interaction
+# (discord.py resets the clock on every interaction). Three tiers:
+# - community-accessible menus (social buttons that any linked iNat user may
+#   press) live for a day: the message should stay usable in a slow channel;
+# - owner-only data menus (paginated results) get 15 minutes: enough to come
+#   back after a back-channel exchange, short enough to release the view and
+#   its cached data;
+# - simple owner-only menus keep DiscordBaseMenu's 60s default (EmbedMenu).
+COMMUNITY_MENU_TIMEOUT = 24 * 60 * 60
+DATA_MENU_TIMEOUT = 15 * 60
 
 
 class ObservationSearchSource(CoreObservationSearchSource):
@@ -511,6 +523,35 @@ class DiscordBaseMenu(discord.ui.View):
         except (discord.HTTPException, discord.NotFound):
             pass
 
+    def _is_stale(self) -> bool:
+        """Whether the cog that created this menu has since been unloaded.
+
+        A reload closes the cog's workspace store, but discord.py keeps
+        dispatching interactions on the old view until it is stopped or times
+        out. Such a menu must not touch the closed store.
+        """
+        cog = getattr(self, "cog", None)
+        bot = getattr(cog, "bot", None)
+        get_cog = getattr(bot, "get_cog", None)
+        name = getattr(cog, "qualified_name", None)
+        if not name or get_cog is None:
+            return False
+        return get_cog(name) is not cog
+
+    async def _seal_stale(self, interaction: discord.Interaction) -> bool:
+        """Explain that a stale menu is inactive, then clear its components."""
+        await interaction.response.send_message(
+            content="This menu is no longer active. Please run the command again.",
+            ephemeral=True,
+        )
+        self.stop()
+        message = getattr(interaction, "message", None)
+        edit = getattr(message, "edit", None)
+        if edit is not None:
+            with contextlib.suppress(discord.HTTPException):
+                await edit(view=None)
+        return False
+
 
 class UserButton(discord.ui.Button):
     def __init__(
@@ -732,9 +773,10 @@ class ObservationSearchMenu(DiscordBaseMenu, CoreObservationSearchMenu):
         cog: commands.Cog,
         obs_command: Callable[[commands.Context, Any], Awaitable[Any]] = None,
         message: discord.Message = None,
+        timeout: Optional[int] = DATA_MENU_TIMEOUT,
         **kwargs: Any,
     ) -> None:
-        super().__init__(**kwargs)
+        super().__init__(timeout=timeout, **kwargs)
         self.source = source
         self.cog = cog
         self.bot = None
@@ -874,9 +916,10 @@ class TaxonListMenu(DiscordBaseMenu, CoreTaxonListMenu):
         source: TaxonListSource,
         cog: commands.Cog,
         message: discord.Message = None,
+        timeout: Optional[int] = DATA_MENU_TIMEOUT,
         **kwargs: Any,
     ) -> None:
-        super().__init__(**kwargs)
+        super().__init__(timeout=timeout, **kwargs)
         self.source = source
         self.cog = cog
         self.bot = None
@@ -1144,6 +1187,7 @@ class CountMenu(DiscordBaseMenu, CoreCountMenu):
         inat_client: iNatClient,
         source: CountSource,
         for_place: bool = None,
+        timeout: Optional[int] = COMMUNITY_MENU_TIMEOUT,
         **kwargs: Any,
     ) -> None:
         self.cog = cog
@@ -1157,7 +1201,7 @@ class CountMenu(DiscordBaseMenu, CoreCountMenu):
         else:
             self.user_button = UserButton(discord.ButtonStyle.grey, 0)
             self.query_user_button = QueryUserButton(discord.ButtonStyle.grey, 0)
-        super().__init__(**kwargs)
+        super().__init__(timeout=timeout, **kwargs)
 
     async def start(self, ctx: commands.Context):
         self.ctx = ctx
@@ -1215,6 +1259,8 @@ class CountMenu(DiscordBaseMenu, CoreCountMenu):
 
     async def interaction_check(self, interaction: discord.Interaction):
         """Allow owner and known iNat user interactions."""
+        if self._is_stale():
+            return await self._seal_stale(interaction)
         # Only some buttons can be pressed by known users:
         if interaction.data.get("custom_id") in [
             "user",
@@ -1294,9 +1340,10 @@ class TaxonMenu(DiscordBaseMenu, CoreTaxonMenu):
         for_place: bool = False,
         image_number: int = None,
         related_embed: discord.Embed = None,
+        timeout: Optional[int] = COMMUNITY_MENU_TIMEOUT,
         **kwargs: Any,
     ) -> None:
-        super().__init__(**kwargs)
+        super().__init__(timeout=timeout, **kwargs)
         self.inat_client = inat_client
         self.source = source
         self.cog = cog
@@ -1407,6 +1454,8 @@ class TaxonMenu(DiscordBaseMenu, CoreTaxonMenu):
 
     async def interaction_check(self, interaction: discord.Interaction):
         """Allow owner and known iNat user interactions."""
+        if self._is_stale():
+            return await self._seal_stale(interaction)
         # Only some buttons can be pressed by known users:
         if interaction.data.get("custom_id") in [
             "user",
