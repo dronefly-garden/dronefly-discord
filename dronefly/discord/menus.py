@@ -620,9 +620,6 @@ class DiscordBaseMenu(discord.ui.View):
         self.bot = getattr(live, "bot", None)
         if inat_client is not None and hasattr(inat_client, "cog"):
             inat_client.cog = live
-        ctx = getattr(self, "ctx", None)
-        if ctx is not None and hasattr(ctx, "cog"):
-            ctx.cog = live
         return True
 
     async def _ensure_live(self, interaction: discord.Interaction) -> bool:
