@@ -604,6 +604,8 @@ class DiscordBaseMenu(discord.ui.View):
         if live_workspace is None:
             return False
         inat_client = getattr(self, "inat_client", None)
+        if inat_client is None:
+            inat_client = getattr(getattr(self, "ctx", None), "inat_client", None)
         dronefly_ctx = getattr(inat_client, "ctx", None)
         workspace = getattr(dronefly_ctx, "workspace", None)
         if workspace is None:
@@ -618,6 +620,15 @@ class DiscordBaseMenu(discord.ui.View):
         self.bot = getattr(live, "bot", None)
         if inat_client is not None and hasattr(inat_client, "cog"):
             inat_client.cog = live
+        ctx = getattr(self, "ctx", None)
+        if ctx is not None and hasattr(ctx, "cog"):
+            ctx.cog = live
+        return True
+
+    async def _ensure_live(self, interaction: discord.Interaction) -> bool:
+        """Revive a reloaded menu or seal it if no live cog can take over."""
+        if self._is_stale() and not self._revive_after_reload():
+            return await self._seal_stale(interaction)
         return True
 
     async def _seal_stale(self, interaction: discord.Interaction) -> bool:
@@ -773,7 +784,7 @@ class HomePlaceButton(discord.ui.Button):
             await self.view.source.toggle_place_count(inat_client, place)
             await self.view.show_page(interaction)
         else:
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 "You have not set a home place", ephemeral=True
             )
 
@@ -969,7 +980,9 @@ class ObservationSearchMenu(DiscordBaseMenu, CoreObservationSearchMenu):
             pass
 
     async def interaction_check(self, interaction: discord.Interaction):
-        """Just extends the default reaction_check to use owner_ids"""
+        """Allow only the command owner to use interactions."""
+        if not await self._ensure_live(interaction):
+            return False
         if interaction.user.id not in (
             *interaction.client.owner_ids,
             getattr(self.author, "id", None),
@@ -1110,7 +1123,9 @@ class TaxonListMenu(DiscordBaseMenu, CoreTaxonListMenu):
             pass
 
     async def interaction_check(self, interaction: discord.Interaction):
-        """Just extends the default reaction_check to use owner_ids"""
+        """Allow only the command owner to use interactions."""
+        if not await self._ensure_live(interaction):
+            return False
         if interaction.user.id not in (
             *interaction.client.owner_ids,
             getattr(self.author, "id", None),
@@ -1348,8 +1363,8 @@ class CountMenu(DiscordBaseMenu, CoreCountMenu):
 
     async def interaction_check(self, interaction: discord.Interaction):
         """Allow owner and known iNat user interactions."""
-        if self._is_stale() and not self._revive_after_reload():
-            return await self._seal_stale(interaction)
+        if not await self._ensure_live(interaction):
+            return False
         # Only some buttons can be pressed by known users:
         if interaction.data.get("custom_id") in [
             "user",
@@ -1547,8 +1562,8 @@ class TaxonMenu(DiscordBaseMenu, CoreTaxonMenu):
 
     async def interaction_check(self, interaction: discord.Interaction):
         """Allow owner and known iNat user interactions."""
-        if self._is_stale() and not self._revive_after_reload():
-            return await self._seal_stale(interaction)
+        if not await self._ensure_live(interaction):
+            return False
         # Only some buttons can be pressed by known users:
         if interaction.data.get("custom_id") in [
             "user",

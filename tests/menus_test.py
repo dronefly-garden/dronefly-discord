@@ -111,6 +111,63 @@ async def test_stale_menu_refuses_and_seals(menu_cls):
 
 
 @pytest.mark.asyncio(loop_scope="session")
+@pytest.mark.parametrize("menu_cls", [ObservationSearchMenu, TaxonListMenu])
+async def test_owner_paginated_menu_seals_when_cog_reload_is_unusable(menu_cls):
+    workspace = Workspace()
+    old_cog = SimpleNamespace(
+        qualified_name="INatCog",
+        bot=SimpleNamespace(get_cog=lambda name: SimpleNamespace(qualified_name=name)),
+    )
+    menu = make_menu(menu_cls, workspace, author_id=7, cog=old_cog)
+    interaction = make_interaction(7, custom_id="back")
+    interaction.message = MagicMock()
+    interaction.message.edit = AsyncMock()
+
+    assert await menu.interaction_check(interaction) is False
+    interaction.message.edit.assert_awaited_once_with(view=None)
+    assert menu.is_finished()
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_home_place_button_without_home_uses_followup():
+    button = dronefly_menus.HomePlaceButton(discord.ButtonStyle.grey, 0)
+    workspace = SimpleNamespace(place_id=AsyncMock(return_value=None))
+    view = SimpleNamespace(
+        inat_client=SimpleNamespace(),
+        dronefly_ctx=SimpleNamespace(workspace=workspace),
+        source=SimpleNamespace(),
+        show_page=AsyncMock(),
+    )
+    button._view = view
+    interaction = MagicMock()
+    interaction.user = SimpleNamespace(id=1)
+    interaction.response = MagicMock()
+    interaction.response.defer = AsyncMock()
+    interaction.response.send_message = AsyncMock()
+    interaction.followup = MagicMock()
+    interaction.followup.send = AsyncMock()
+
+    await button.callback(interaction)
+
+    interaction.response.defer.assert_awaited_once()
+    interaction.response.send_message.assert_not_awaited()
+    interaction.followup.send.assert_awaited_once_with(
+        "You have not set a home place", ephemeral=True
+    )
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_restored_menu_registers_with_real_discord_client():
+    client = discord.Client(intents=discord.Intents.none())
+    hooks = SimpleNamespace(save=AsyncMock(), delete=AsyncMock())
+    menu = DiscordBaseMenu(timeout=COMMUNITY_MENU_TIMEOUT, session_hooks=hooks)
+    menu.add_item(dronefly_menus.StopButton(discord.ButtonStyle.grey, 0))
+    client.add_view(menu, message_id=12345)
+    assert menu._cache_key == 12345
+    menu.stop()
+
+
+@pytest.mark.asyncio(loop_scope="session")
 @pytest.mark.parametrize("menu_cls", [CountMenu, TaxonMenu])
 async def test_live_menu_still_allows_known_user(menu_cls):
     workspace = Workspace(users={"1": {"inat_user_id": 545640, "is_member": True}})
