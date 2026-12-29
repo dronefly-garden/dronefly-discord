@@ -324,7 +324,6 @@ class ShowTaxonButton(discord.ui.Button):
         taxon_command = view.ctx.bot.get_command("taxon")
         taxon = view.select_taxon.taxon()
         if taxon:
-            await interaction.response.defer()
             ctx = copy(self.view.ctx)
             ctx.interaction = interaction
             await taxon_command(ctx, query=str(taxon.id))
