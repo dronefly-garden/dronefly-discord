@@ -1,6 +1,7 @@
 """Tests for Discord menu workspace integration."""
 
 # pylint: disable=missing-function-docstring
+import asyncio
 import inspect
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -272,6 +273,14 @@ def test_menu_items_have_stable_custom_ids():
         dronefly_menus.TaxonImageSelect(max_image_number=2).custom_id
         == "taxon_image_select"
     )
+    # The inactive-menu fallback views are built from these sets, so every
+    # dispatchable item must be listed there.
+    assert dronefly_menus.MENU_BUTTON_CUSTOM_IDS == set(button_ids.values())
+    assert dronefly_menus.MENU_SELECT_CUSTOM_IDS == {
+        "select_observation",
+        "select_taxon",
+        "taxon_image_select",
+    }
 
 
 def test_restored_menus_are_persistent_with_timeout():
@@ -325,3 +334,75 @@ async def test_show_taxon_button_passes_taxon_to_taxon_command():
     assert ctx.interaction is interaction
     assert ctx is not original_ctx
     assert taxon_command.await_args.kwargs == {"taxon": "52527"}
+
+
+def make_dispatch_interaction(message_id, custom_id, component_type=2):
+    """Minimal interaction for dispatching a component to a view store."""
+    return SimpleNamespace(
+        data={
+            "custom_id": custom_id,
+            "component_type": component_type,
+            "values": ["inactive"],
+        },
+        message=SimpleNamespace(id=message_id, edit=AsyncMock()),
+        user=SimpleNamespace(id=42),
+        response=SimpleNamespace(
+            send_message=AsyncMock(),
+            defer=AsyncMock(),
+            is_done=lambda: False,
+        ),
+    )
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_inactive_menu_fallback_answers_only_orphaned_components():
+    # A menu whose own view is gone (e.g. an owner-only menu after a restart)
+    # must answer the press instead of timing out unacknowledged, while live
+    # per-message views still win for their own message.
+    class LiveButton(discord.ui.Button):
+        def __init__(self, on_press):
+            super().__init__(style=discord.ButtonStyle.grey, custom_id="back")
+            self.on_press = on_press
+
+        async def callback(self, interaction):
+            await self.on_press(interaction)
+
+    client = discord.Client(intents=discord.Intents.none())
+    live_seen = AsyncMock()
+    live_view = discord.ui.View(timeout=None)
+    live_view.add_item(LiveButton(live_seen))
+    client.add_view(live_view, message_id=111)
+    views = dronefly_menus.add_inactive_menu_views(client)
+    assert views
+    assert all(view.is_persistent() for view in views)
+
+    store = client._connection._view_store
+    live_interaction = make_dispatch_interaction(111, "back")
+    store.dispatch_view(2, "back", live_interaction)
+    orphan_interaction = make_dispatch_interaction(222, "stop")
+    store.dispatch_view(2, "stop", orphan_interaction)
+    # The stop press goes to the fallback; wait for its scheduled task.
+    for _ in range(100):
+        if orphan_interaction.response.send_message.await_count:
+            break
+        await asyncio.sleep(0.01)
+
+    live_seen.assert_awaited_once()
+    live_interaction.response.send_message.assert_not_awaited()
+    orphan_interaction.response.send_message.assert_awaited_once_with(
+        content=dronefly_menus.INACTIVE_MENU_NOTICE, ephemeral=True
+    )
+    orphan_interaction.message.edit.assert_awaited_once_with(view=None)
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_inactive_menu_fallback_answers_and_clears_components():
+    button = dronefly_menus.InactiveMenuButton("select_taxon")
+    interaction = make_dispatch_interaction(333, "select_taxon")
+
+    await button.callback(interaction)
+
+    interaction.response.send_message.assert_awaited_once_with(
+        content=dronefly_menus.INACTIVE_MENU_NOTICE, ephemeral=True
+    )
+    interaction.message.edit.assert_awaited_once_with(view=None)

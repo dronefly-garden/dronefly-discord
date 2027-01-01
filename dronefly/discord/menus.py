@@ -3,7 +3,7 @@ from copy import copy
 import logging
 from math import floor
 import re
-from typing import Any, Awaitable, Callable, Optional, Union
+from typing import Any, Awaitable, Callable, Iterable, Optional, Union
 
 import discord
 from discord.ext import commands
@@ -42,6 +42,40 @@ logger = logging.getLogger(__name__)
 # - simple owner-only menus keep DiscordBaseMenu's 60s default (EmbedMenu).
 COMMUNITY_MENU_TIMEOUT = 24 * 60 * 60
 DATA_MENU_TIMEOUT = 15 * 60
+
+# Wording for a menu whose view is gone (stale seal and inactive-menu fallback).
+INACTIVE_MENU_NOTICE = "This menu is no longer active. Please run the command again."
+
+# Every dispatchable component of the posted menus. A posted menu whose own
+# view is gone (e.g. an owner-only menu after a restart, since those are not
+# persisted) is answered by the persistent fallback views built from these
+# ids: discord.py looks a per-message view up first and only falls back to
+# persistent views (registered without a message id) when there is none.
+MENU_BUTTON_CUSTOM_IDS = frozenset(
+    {
+        "back",
+        "common",
+        "direct",
+        "first_item",
+        "forward",
+        "home_place",
+        "image_back",
+        "image_forward",
+        "last_item",
+        "leaf",
+        "per_rank",
+        "query_place",
+        "query_user",
+        "show_observation",
+        "show_taxon",
+        "stop",
+        "taxonomy",
+        "user",
+    }
+)
+MENU_SELECT_CUSTOM_IDS = frozenset(
+    {"select_observation", "select_taxon", "taxon_image_select"}
+)
 
 
 class ObservationSearchSource(CoreObservationSearchSource):
@@ -634,17 +668,108 @@ class DiscordBaseMenu(discord.ui.View):
     async def _seal_stale(self, interaction: discord.Interaction) -> bool:
         """Explain that a stale menu is inactive, then clear its components."""
         await interaction.response.send_message(
-            content="This menu is no longer active. Please run the command again.",
-            ephemeral=True,
+            content=INACTIVE_MENU_NOTICE, ephemeral=True
         )
         self.stop()
         await self._delete_session()
-        message = getattr(interaction, "message", None)
-        edit = getattr(message, "edit", None)
-        if edit is not None:
-            with contextlib.suppress(discord.HTTPException):
-                await edit(view=None)
+        await _clear_menu_components(interaction)
         return False
+
+
+async def _clear_menu_components(interaction: discord.Interaction) -> None:
+    """Remove the components of the interaction's message, if it still exists."""
+    message = getattr(interaction, "message", None)
+    edit = getattr(message, "edit", None)
+    if edit is not None:
+        with contextlib.suppress(discord.HTTPException):
+            await edit(view=None)
+
+
+async def _answer_inactive_menu(interaction: discord.Interaction) -> None:
+    """Explain that a posted menu is inactive, then clear its components."""
+    await interaction.response.send_message(
+        content=INACTIVE_MENU_NOTICE, ephemeral=True
+    )
+    await _clear_menu_components(interaction)
+
+
+class InactiveMenuButton(discord.ui.Button):
+    """Answer a button on a posted menu whose own view no longer exists."""
+
+    def __init__(self, custom_id: str) -> None:
+        super().__init__(style=discord.ButtonStyle.grey, custom_id=custom_id)
+
+    async def callback(self, interaction: discord.Interaction):
+        await _answer_inactive_menu(interaction)
+
+
+class InactiveMenuSelect(discord.ui.Select):
+    """Answer a select on a posted menu whose own view no longer exists.
+
+    The option is never shown: this item is only registered for dispatch by
+    :func:`add_inactive_menu_views`, while the stale message keeps its own
+    components until they are cleared.
+    """
+
+    def __init__(self, custom_id: str) -> None:
+        super().__init__(
+            custom_id=custom_id,
+            options=[discord.SelectOption(label="Inactive menu", value="inactive")],
+        )
+
+    async def callback(self, interaction: discord.Interaction):
+        await _answer_inactive_menu(interaction)
+
+
+def build_inactive_menu_views(
+    extra_button_ids: Iterable[str] = (),
+    extra_select_ids: Iterable[str] = (),
+) -> list[discord.ui.View]:
+    """Build the persistent views that answer orphaned menu components.
+
+    One item per view: a select takes a whole row and these items only need to
+    be dispatchable, not laid out. Register them with
+    :func:`add_inactive_menu_views`.
+    """
+    button_ids = (set(MENU_BUTTON_CUSTOM_IDS) | set(extra_button_ids)) - set(
+        extra_select_ids
+    )
+    select_ids = set(MENU_SELECT_CUSTOM_IDS) | set(extra_select_ids)
+    views = []
+    for item_cls, custom_ids in (
+        (InactiveMenuButton, button_ids),
+        (InactiveMenuSelect, select_ids),
+    ):
+        for custom_id in sorted(custom_ids):
+            view = discord.ui.View(timeout=None)
+            view.add_item(item_cls(custom_id))
+            views.append(view)
+    return views
+
+
+def add_inactive_menu_views(
+    bot: Any,
+    extra_button_ids: Iterable[str] = (),
+    extra_select_ids: Iterable[str] = (),
+) -> list[discord.ui.View]:
+    """Register the inactive-menu fallback views once per bot.
+
+    A component interaction on a posted menu that has no live view (e.g. an
+    owner-only menu after a restart, or a restored menu whose session row was
+    discarded) would otherwise never be acknowledged and the client would
+    report that the bot did not respond. discord.py looks a per-message view up
+    before falling back to persistent views, so live and restored menus are
+    unaffected.
+    """
+    views = getattr(bot, "_dronefly_inactive_menu_views", None)
+    if views is not None:
+        return views
+    views = build_inactive_menu_views(extra_button_ids, extra_select_ids)
+    for view in views:
+        bot.add_view(view)
+    with contextlib.suppress(AttributeError, TypeError):
+        bot._dronefly_inactive_menu_views = views
+    return views
 
 
 class UserButton(discord.ui.Button):
