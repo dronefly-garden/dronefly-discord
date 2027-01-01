@@ -613,7 +613,7 @@ wheels = [
 
 [[package]]
 name = "dronefly-core"
-version = "0.7.0.dev3"
+version = "0.7.1.dev1"
 source = { editable = "../dronefly-core" }
 dependencies = [
     { name = "attrs" },
@@ -656,7 +656,7 @@ dev = [
 
 [[package]]
 name = "dronefly-discord"
-version = "0.7.0.dev3"
+version = "0.7.1.dev1"
 source = { editable = "." }
 default-groups = "all"
 dependencies = [
