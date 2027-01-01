@@ -298,3 +298,30 @@ async def test_session_hooks_receive_save_and_delete():
     menu.message.edit = AsyncMock()
     await menu.on_timeout()
     hooks.delete.assert_awaited_once_with(menu)
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_show_taxon_button_passes_taxon_to_taxon_command():
+    # The copied context carries the interaction, so the taxon command parses
+    # the taxon and query arguments separately; the selected taxon id must be
+    # the taxon argument, or the taxon argument is empty and the command
+    # raises EmptyArgument.
+    button = dronefly_menus.ShowTaxonButton(discord.ButtonStyle.grey, 0)
+    taxon_command = AsyncMock()
+    original_ctx = SimpleNamespace(
+        bot=SimpleNamespace(get_command=lambda name: taxon_command),
+        interaction=None,
+    )
+    button._view = SimpleNamespace(
+        ctx=original_ctx,
+        select_taxon=SimpleNamespace(taxon=lambda: SimpleNamespace(id=52527)),
+    )
+    interaction = MagicMock()
+
+    await button.callback(interaction)
+
+    taxon_command.assert_awaited_once()
+    ctx = taxon_command.await_args.args[0]
+    assert ctx.interaction is interaction
+    assert ctx is not original_ctx
+    assert taxon_command.await_args.kwargs == {"taxon": "52527"}

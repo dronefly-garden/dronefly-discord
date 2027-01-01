@@ -326,7 +326,10 @@ class ShowTaxonButton(discord.ui.Button):
         if taxon:
             ctx = copy(self.view.ctx)
             ctx.interaction = interaction
-            await taxon_command(ctx, query=str(taxon.id))
+            # The copied context carries the interaction, so the taxon command
+            # parses the taxon and query arguments separately. An id passed as
+            # the query argument leaves the taxon argument empty (EmptyArgument).
+            await taxon_command(ctx, taxon=str(taxon.id))
 
 
 class SelectObservationOption(discord.SelectOption):
