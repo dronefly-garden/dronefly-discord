@@ -384,6 +384,7 @@ class SelectObservation(discord.ui.Select):
                 with_link=False,
                 with_description=False,
                 with_user=with_user,
+                with_escapes=False,
             )
             label, description = obs_formatter.format_title_summary(
                 with_link=False, with_italics=False
