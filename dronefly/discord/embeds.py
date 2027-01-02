@@ -10,9 +10,9 @@ from pyinaturalist.models import IconPhoto, Photo, Taxon
 from dronefly.core import formatters
 from dronefly.core.formatters.constants import WWW_BASE_URL
 from dronefly.core.formatters.generic import (
-    CountFormatter,
+    CountDisplay,
     format_taxon_names,
-    TaxonFormatter,
+    TaxonDisplay,
 )
 
 # This shows up better in Discord than \u{SPARKLE}:
@@ -66,7 +66,7 @@ def format_taxon_names_for_embed(*args, **kwargs):
     return format_taxon_names(*args, **kwargs)
 
 
-def make_count_embed(formatter: CountFormatter, description: str):
+def make_count_embed(formatter: CountDisplay, description: str):
     """Make a count embed."""
     embed = make_embed(
         url=f"{formatter.source.url}",
@@ -101,7 +101,7 @@ async def apologize(ctx, apology="I don't understand"):
         await msg.delete()
 
 
-def make_taxa_embed(taxon: Taxon, formatter: TaxonFormatter, description: str):
+def make_taxa_embed(taxon: Taxon, formatter: TaxonDisplay, description: str):
     """Make a taxon embed."""
     embed = make_embed(
         url=f"{WWW_BASE_URL}/taxa/{taxon.id}",
@@ -162,7 +162,7 @@ async def fetch_image_bytes(
 
 async def make_image_embed(
     taxon: Taxon,
-    formatter: TaxonFormatter,
+    formatter: TaxonDisplay,
     index: int = 1,
     session=None,
 ):

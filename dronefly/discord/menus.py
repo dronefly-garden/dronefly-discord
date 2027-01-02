@@ -9,9 +9,9 @@ import discord
 from discord.ext import commands
 from dronefly.core.clients.inat import iNatClient
 from dronefly.core.formatters import (
-    ObservationFormatter,
-    ObservationSearchFormatter,
-    TaxonListFormatter,
+    ObservationDisplay,
+    ObservationSearchDisplay,
+    TaxonListDisplay,
 )
 from dronefly.core.menus import (
     CountMenu as CoreCountMenu,
@@ -415,7 +415,7 @@ class SelectObservation(discord.ui.Select):
         options = []
         for value, observation in enumerate(observations):
             with_user = not view.source.query_response.user
-            obs_formatter = ObservationFormatter(
+            obs_formatter = ObservationDisplay(
                 observation,
                 compact=True,
                 with_link=False,
@@ -1119,7 +1119,7 @@ class ObservationSearchMenu(DiscordBaseMenu, CoreObservationSearchMenu):
         return True
 
     @property
-    def formatter(self) -> ObservationSearchFormatter:
+    def formatter(self) -> ObservationSearchDisplay:
         return self.source.formatter
 
     async def update_source(self, interaction: discord.Interaction, **kwargs):
@@ -1262,7 +1262,7 @@ class TaxonListMenu(DiscordBaseMenu, CoreTaxonListMenu):
         return True
 
     @property
-    def formatter(self) -> TaxonListFormatter:
+    def formatter(self) -> TaxonListDisplay:
         return self.source.formatter
 
     async def update_source(self, interaction: discord.Interaction, **kwargs):
@@ -1331,7 +1331,7 @@ class TaxonListMenu(DiscordBaseMenu, CoreTaxonListMenu):
                     root_taxon_id = current_taxon.id
                     self.root_taxon_id_stack.append(root_taxon_id)
         # Replace the formatter; TODO: support updating existing formatter
-        formatter = TaxonListFormatter(
+        formatter = TaxonListDisplay(
             with_taxa=True,
             with_direct=with_direct,
             with_common=with_common,

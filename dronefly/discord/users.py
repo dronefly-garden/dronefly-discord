@@ -10,7 +10,7 @@ from typing import Awaitable, Callable, Optional, Union
 import discord
 from discord.ext import commands as dpy_commands
 
-from dronefly.core.formatters.generic import UserFormatter
+from dronefly.core.formatters.generic import UserDisplay
 from dronefly.core.models.stats import UserProfile
 from dronefly.core.utils import dequote
 
@@ -30,11 +30,11 @@ class MemberLookupError(LookupError):
 def make_user_embed(
     profile: UserProfile, *, description_prefix: str = "", with_link: bool = False
 ) -> discord.Embed:
-    """Make a user embed from a core UserProfile via UserFormatter.
+    """Make a user embed from a core UserProfile via UserDisplay.
 
     The master badge stays inline in the description (no separate embed title).
     """
-    formatter = UserFormatter(profile, with_link=with_link)
+    formatter = UserDisplay(profile, with_link=with_link)
     embed_dict = formatter.format_embed_dict(description_prefix=description_prefix)
     embed = make_embed()
     hydrated = discord.Embed.from_dict(embed_dict)
