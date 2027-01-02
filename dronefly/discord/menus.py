@@ -96,7 +96,7 @@ class ObservationSearchSource(CoreObservationSearchSource):
         embed.description = PROTECT_WHITESPACE + formatter.format_page(
             page, page_number, selected
         )
-        footer = f"Page {page_number + 1}/{self.get_max_pages()}"
+        footer = f"Page {page_number + 1}/{self.page_count()}"
         if self.count < self.total:
             footer = f"{footer} (first {self.count} of {self.total} matches)"
         embed.set_footer(text=footer)
@@ -121,7 +121,7 @@ class TaxonListSource(CoreTaxonListSource):
         if self._url:
             embed.url = self._url
         embed.description = formatter.format_page(page, page_number, selected)
-        embed.set_footer(text=f"Page {page_number + 1}/{self.get_max_pages()}")
+        embed.set_footer(text=f"Page {page_number + 1}/{self.page_count()}")
         return embed
 
 
@@ -224,7 +224,7 @@ class LastItemButton(discord.ui.Button):
         self.emoji = "\N{BLACK RIGHT-POINTING DOUBLE TRIANGLE WITH VERTICAL BAR}\N{VARIATION SELECTOR-16}"  # noqa: E501
 
     async def callback(self, interaction: discord.Interaction):
-        await self.view.show_page(self.view.source.get_max_pages() - 1, interaction)
+        await self.view.show_page(self.view.source.page_count() - 1, interaction)
 
 
 class FirstItemButton(discord.ui.Button):
@@ -1036,15 +1036,15 @@ class ObservationSearchMenu(DiscordBaseMenu, CoreObservationSearchMenu):
         elif isinstance(value, discord.Embed):
             return {"embed": value, "content": None}
 
-    async def get_page(self, page_number):
+    async def page(self, page_number):
         _page_number = page_number
         try:
-            page = await self.source.get_page(page_number)
+            page = await self.source.page(page_number)
         except StopAsyncIteration:
             # Back up and read the last page instead of the
             # requested page:
-            _page_number = self.source.get_max_pages() - 1
-            page = await self.source.get_page(_page_number)
+            _page_number = self.source.page_count() - 1
+            page = await self.source.page(_page_number)
         self.current_page = _page_number
         return page
 
@@ -1055,10 +1055,10 @@ class ObservationSearchMenu(DiscordBaseMenu, CoreObservationSearchMenu):
         This implementation shows the first page of the source.
         """
         self.ctx = ctx
-        page = await self.get_page(self.current_page)
+        page = await self.page(self.current_page)
         kwargs = await self._get_kwargs_from_page(page)
         if kwargs.get("embeds"):
-            pages = self.source.get_max_pages()
+            pages = self.source.page_count()
             if pages > 1:
                 self.add_item(self.back_button)
                 self.add_item(self.forward_button)
@@ -1077,7 +1077,7 @@ class ObservationSearchMenu(DiscordBaseMenu, CoreObservationSearchMenu):
     async def show_page(
         self, page_number: int, interaction: discord.Interaction, selected: int = 0
     ):
-        page = await self.get_page(page_number)
+        page = await self.page(page_number)
         self.selected = selected
         self.select_observation.update_options(page, selected)
         kwargs = await self._get_kwargs_from_page(page)
@@ -1089,7 +1089,7 @@ class ObservationSearchMenu(DiscordBaseMenu, CoreObservationSearchMenu):
     async def show_checked_page(
         self, page_number: int, interaction: discord.Interaction
     ) -> None:
-        max_pages = self.source.get_max_pages()
+        max_pages = self.source.page_count()
         try:
             if max_pages is None:
                 # If it doesn't give maximum pages, it cannot be checked
@@ -1194,7 +1194,7 @@ class TaxonListMenu(DiscordBaseMenu, CoreTaxonListMenu):
         This implementation shows the first page of the source.
         """
         self.ctx = ctx
-        page = await self.source.get_page(self.current_page)
+        page = await self.source.page(self.current_page)
         kwargs = await self._get_kwargs_from_page(page)
         is_life = is_life_list(self.source)
         if is_life:
@@ -1219,7 +1219,7 @@ class TaxonListMenu(DiscordBaseMenu, CoreTaxonListMenu):
     async def show_page(
         self, page_number: int, interaction: discord.Interaction, selected: int = 0
     ):
-        page = await self.source.get_page(page_number)
+        page = await self.source.page(page_number)
         self.current_page = page_number
         self.ctx.selected = selected
         kwargs = await self._get_kwargs_from_page(page)
@@ -1232,7 +1232,7 @@ class TaxonListMenu(DiscordBaseMenu, CoreTaxonListMenu):
     async def show_checked_page(
         self, page_number: int, interaction: discord.Interaction
     ) -> None:
-        max_pages = self.source.get_max_pages()
+        max_pages = self.source.page_count()
         try:
             if max_pages is None:
                 # If it doesn't give maximum pages, it cannot be checked
